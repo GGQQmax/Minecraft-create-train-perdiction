@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RailPulse — Minecraft Create Railway Delay Prediction</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">RP</div>
+      <div>
+        <h1 data-i18n="appTitle">RailPulse</h1>
+        <small data-i18n="appSubtitle">Minecraft Create 鐵路誤點預測與旅客決策支援系統</small>
+      </div>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Main navigation">
+      <button class="nav-btn active" data-view="dashboard" data-i18n="navDashboard">行控儀表板</button>
+      <button class="nav-btn" data-view="passenger" data-i18n="navPassenger">旅客選車建議</button>
+      <button class="nav-btn" data-view="presentation" data-i18n="navPresentation">課堂簡報模式</button>
+      <button class="nav-btn" data-view="db" data-i18n="navDB">DB 長途鐵路對照</button>
+    </nav>
+
+    <div class="topbar-controls">
+      <select id="dataSourceSelect" aria-label="Data source">
+        <option value="live" data-i18n="sourceLive">即時伺服器 (mc8-track)</option>
+        <option value="snapshot" data-i18n="sourceSnapshot">離線真實快照</option>
+        <option value="replay" data-i18n="sourceReplay">錄製回放模式</option>
+      </select>
+      <span id="statusPill" class="status-pill">
+        <span class="status-dot"></span>
+        <span id="statusText">Loading...</span>
+      </span>
+      <button id="langToggleBtn" class="btn">EN / 繁中</button>
+    </div>
+  </header>
+
+  <!-- VIEW 1: MAIN CONTROL DASHBOARD (also hosts Presentation Overlay) -->
+  <section id="view-dashboard" class="view-section active">
+    <div class="dashboard-grid">
+      <div class="map-column">
+        <div class="kpi-strip">
+          <div class="kpi-card">
+            <div class="label" data-i18n="statTracks">軌道段數</div>
+            <div class="val" id="kpiTracks">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="label" data-i18n="statStations">車站數量</div>
+            <div class="val" id="kpiStations">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="label" data-i18n="statTrains">列車總數</div>
+            <div class="val" id="kpiTrains">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="label" data-i18n="statMoving">運行中</div>
+            <div class="val" id="kpiMoving" style="color: var(--accent);">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="label" data-i18n="statOccupied">佔用閉塞</div>
+            <div class="val" id="kpiOccupied" style="color: var(--orange);">--</div>
+          </div>
+          <div class="kpi-card">
+            <div class="label" data-i18n="statRedSignals">紅燈號誌</div>
+            <div class="val" id="kpiRedSignals" style="color: var(--red);">--</div>
+          </div>
+        </div>
+
+        <div class="map-stage">
+          <canvas id="railwayCanvas"></canvas>
+
+          <div class="map-toolbar">
+            <button id="btnFitActive" class="btn btn-primary" data-i18n="fitActive">聚焦主營運區</button>
+            <button id="btnFitAll" class="btn" data-i18n="fitAll">檢視全路網</button>
+            <button id="btnZoomIn" class="btn">+</button>
+            <button id="btnZoomOut" class="btn">−</button>
+            <button id="btnFollowTrain" class="btn" data-i18n="followTrain">追蹤所選列車</button>
+            <label class="btn"><input type="checkbox" id="chkStations" checked /> <span data-i18n="layerStations">車站</span></label>
+            <label class="btn"><input type="checkbox" id="chkSignals" checked /> <span data-i18n="layerSignals">號誌</span></label>
+            <label class="btn"><input type="checkbox" id="chkBlocks" checked /> <span data-i18n="layerBlocks">閉塞區間</span></label>
+          </div>
+
+          <div class="map-legend">
+            <span class="legend-item"><span class="dot" style="background:#06b6d4"></span>Moving</span>
+            <span class="legend-item"><span class="dot" style="background:#64748b"></span>Stopped</span>
+            <span class="legend-item"><span class="dot" style="background:#ef4444"></span>Occupied / Red</span>
+            <span class="legend-item"><span class="dot" style="background:#22c55e"></span>Green</span>
+            <span class="legend-item" style="color:var(--muted)"><span data-i18n="lastUpdated">最後更新</span>: <strong id="lastUpdatedText">--</strong></span>
+          </div>
+
+          <!-- Presentation Mode Guided Overlay -->
+          <div id="presOverlay" class="pres-overlay">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <span id="presStepCounter" class="tag tag-future">Step 1 / 7</span>
+              <span id="presDataTag" class="tag tag-live">LIVE</span>
+              <button id="btnPresExit" class="btn" style="padding:3px 8px;" data-i18n="presExit">返回儀表板</button>
+            </div>
+            <div id="presStepTitle" class="pres-step-title"></div>
+            <div id="presStepBody" class="pres-step-body"></div>
+            <div id="presExtraMetrics" style="margin-bottom:10px;"></div>
+            <div class="pres-nav">
+              <button id="btnPresPrev" class="btn" data-i18n="presPrev">上一步</button>
+              <button id="btnPresReplay" class="btn btn-success" data-i18n="presReplayDemo">重播延誤示範</button>
+              <button id="btnPresNext" class="btn btn-primary" data-i18n="presNext">下一步</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Historical Recording & Replay Bar -->
+        <div class="recording-bar">
+          <div class="rec-row">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <strong data-i18n="recordingTitle">歷史資料錄製與回放</strong>
+              <span id="recBadge" class="tag tag-rec" data-i18n="recStatusIdle">待機中</span>
+              <span style="font-size:12px; color:var(--muted);">
+                <span data-i18n="framesRecorded">已錄製幀數</span>: <strong id="recFrameCount">0</strong> |
+                <span data-i18n="arrivalsDetected">偵測到站事件</span>: <strong id="recArrivalCount">0</strong>
+              </span>
+            </div>
+            <div class="rec-controls">
+              <button id="btnStartRec" class="btn btn-danger" data-i18n="btnStartRec">開始錄製</button>
+              <button id="btnStopRec" class="btn" disabled data-i18n="btnStopRec">停止錄製</button>
+              <button id="btnSaveSession" class="btn" disabled data-i18n="btnSaveSession">儲存工作階段</button>
+              <button id="btnLoadDemo" class="btn btn-primary" data-i18n="btnLoadDemo">載入示範錄製</button>
+              <button id="btnOpenTimetable" class="btn" data-i18n="btnTimetable">手動時刻表</button>
+              <button id="btnExportJson" class="btn" data-i18n="btnExportJson">匯出 JSON</button>
+              <button id="btnExportCsv" class="btn" data-i18n="btnExportCsv">匯出 CSV</button>
+              <label class="btn" style="cursor:pointer;">
+                <span data-i18n="btnImportSnapshot">匯入快照</span>
+                <input type="file" id="importSnapshotInput" accept=".json" style="display:none;" />
+              </label>
+            </div>
+          </div>
+
+          <div id="replayControlsRow" class="replay-scrubber" style="display:none;">
+            <button id="btnReplayToggle" class="btn btn-success" data-i18n="btnReplay">回放</button>
+            <input type="range" id="replaySlider" min="0" max="0" value="0" />
+            <span id="replayTimeLabel" style="font-family:monospace; font-size:12px; min-width:110px;">0 / 0</span>
+            <select id="replaySpeedSelect" aria-label="Replay speed">
+              <option value="1">1x</option>
+              <option value="2" selected>2x</option>
+              <option value="5">5x</option>
+            </select>
+            <span id="replaySourceTag" class="tag tag-sim">SIMULATED DEMO</span>
+          </div>
+
+          <div style="font-size:11.5px; color:var(--muted);" data-i18n="arrivalNote"></div>
+        </div>
+      </div>
+
+      <!-- Right Sidebar -->
+      <aside class="sidebar-column">
+        <!-- Live Train List -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="liveTrainsTitle">列車清單</h2>
+            <span id="liveObsBadge" class="tag tag-live" data-i18n="liveObservationTag">即時觀測</span>
+          </div>
+          <input type="text" id="trainSearchInput" style="width:100%;" data-i18n-placeholder="searchTrains" placeholder="搜尋列車名稱..." />
+          <div id="trainListContainer" class="train-list"></div>
+        </div>
+
+        <!-- Selected Train Inspector (Strictly Live Observation) -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="selectedTrainTitle">列車即時監控</h2>
+            <span class="tag tag-live" data-i18n="liveObservationTag">即時觀測</span>
+          </div>
+          <div id="selectedTrainBody">
+            <p style="color:var(--muted); font-size:13px;" data-i18n="noTrainSelected"></p>
+          </div>
+        </div>
+
+        <!-- Tomorrow Delay Prediction (Strictly Future Statistical Estimate) -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="predictionTitle">明日誤點統計預測</h2>
+            <span class="tag tag-future" data-i18n="futureEstimateTag">明日預測</span>
+          </div>
+          <div id="predictionBody"></div>
+          <div class="notice-box" data-i18n="limitationsText"></div>
+        </div>
+
+        <!-- Historical Delay Chart -->
+        <div class="panel">
+          <div class="panel-header">
+            <h2 data-i18n="delayChartTitle">歷史誤點分佈圖 (分鐘)</h2>
+            <span id="chartSourceBadge" class="tag tag-rec">HISTORY</span>
+          </div>
+          <canvas id="delayChartCanvas" width="350" height="150"></canvas>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- VIEW 2: PASSENGER DECISION VIEW -->
+  <section id="view-passenger" class="view-section">
+    <div class="page-container">
+      <div class="page-header">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <h2 data-i18n="passengerTitle">旅客購票前選車決策支援 (明日出發)</h2>
+          <span class="tag tag-future" data-i18n="futureEstimateTag">明日預測</span>
+          <span class="tag tag-sim" data-i18n="simulatedTag">模擬時刻表</span>
+        </div>
+        <p data-i18n="passengerSubtitle"></p>
+      </div>
+
+      <div class="warn-box" data-i18n="passengerNotice"></div>
+
+      <div class="filter-bar">
+        <label>
+          <span data-i18n="filterDay">預計搭乘日</span>:
+          <select id="passengerDaySelect">
+            <option value="1">Monday / 週一</option>
+            <option value="2">Tuesday / 週二</option>
+            <option value="3">Wednesday / 週三</option>
+            <option value="4">Thursday / 週四</option>
+            <option value="5">Friday / 週五</option>
+            <option value="6">Saturday / 週六</option>
+            <option value="0">Sunday / 週日</option>
+          </select>
+        </label>
+        <label>
+          <span data-i18n="filterCongestion">預估明日路網狀況</span>:
+          <select id="passengerCongSelect">
+            <option value="0.07" data-i18n="congQuiet">離峰順暢</option>
+            <option value="0.12" selected data-i18n="congNormal">正常營運</option>
+            <option value="0.24" data-i18n="congBusy">尖峰壅塞 (+模擬號誌壓力)</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="passengerSpotlight" class="spotlight-card"></div>
+
+      <div style="overflow-x:auto;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th data-i18n="colTrain">班次 / 列車</th>
+              <th data-i18n="colRoute">區間與停靠月台</th>
+              <th data-i18n="colScheduled">預定抵達</th>
+              <th data-i18n="colEstimated">預估抵達</th>
+              <th data-i18n="colDelay">預估誤點</th>
+              <th data-i18n="colRisk">誤點風險</th>
+              <th data-i18n="colReliability">歷史準點率</th>
+            </tr>
+          </thead>
+          <tbody id="passengerTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 4: DB LONG-DISTANCE CONNECTION & METHODOLOGY -->
+  <section id="view-db" class="view-section">
+    <div class="page-container">
+      <div class="page-header">
+        <h2 data-i18n="dbTitle">與德國鐵路 (DB Long-Distance) 真實案例之連結</h2>
+        <p data-i18n="dbSubtitle"></p>
+      </div>
+
+      <div class="warn-box" style="font-size:13.5px;" data-i18n="dbDisclaimer"></div>
+
+      <div class="card-grid-3">
+        <div class="panel">
+          <span class="tag tag-future">REAL-WORLD DB DATA (2025)</span>
+          <div class="stat-big" style="color: var(--red);">60.1%</div>
+          <strong>DB Long-Distance Punctuality (2025)</strong>
+          <p style="color:var(--muted); margin-top:6px; font-size:13px;">
+            Down from <strong>62.5%</strong> in 2024. Nearly 4 out of 10 German long-distance trains arrived 6+ minutes late due to aging infrastructure, high corridor utilization, and network modernization works.
+          </p>
+        </div>
+
+        <div class="panel">
+          <span class="tag tag-future">PUNCTUALITY DEFINITION</span>
+          <div class="stat-big" style="color: var(--yellow);">&lt; 6 min</div>
+          <strong>DB Arrival Threshold</strong>
+          <p style="color:var(--muted); margin-top:6px; font-size:13px;">
+            Deutsche Bahn counts a stop as punctual if arrival is less than 6 minutes behind schedule. RailPulse adopts this exact 6-minute threshold when computing historical delay frequency and reliability %.
+          </p>
+        </div>
+
+        <div class="panel">
+          <span class="tag tag-future">PASSENGER IMPACT</span>
+          <div class="stat-big" style="color: var(--orange);">€155M+</div>
+          <strong>Annual Delay Compensation (2025)</strong>
+          <p style="color:var(--muted); margin-top:6px; font-size:13px;">
+            When passengers book tickets one day ahead without reliability visibility, missed connections and compensation claims rise. Pre-booking delay risk indicators empower better train selection.
+          </p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin-bottom:10px;">Data Provenance & Separation / 資料來源區隔說明</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Layer / 資料層級</th>
+              <th>Source / 來源</th>
+              <th>Label in RailPulse / 系統標示</th>
+              <th>Role / 用途</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Live Minecraft Railway</strong></td>
+              <td><code>https://mc8-track.yuaner.tw/api/*</code> (15,064 tracks, 69 stations, 15 trains, 608 signals, 892 blocks)</td>
+              <td><span class="tag tag-live">LIVE OBSERVATION</span></td>
+              <td>Real-time topology, train tracking, block occupancy, and live recording</td>
+            </tr>
+            <tr>
+              <td><strong>Recorded / Sample History</strong></td>
+              <td>User-recorded MC8 sessions + bundled MC8 demo replay & sample observations</td>
+              <td><span class="tag tag-rec">RECORDED</span> / <span class="tag tag-sim">SIMULATED</span></td>
+              <td>Statistical delay distribution, backtesting, and offline classroom presentation</td>
+            </tr>
+            <tr>
+              <td><strong>Passenger Timetables</strong></td>
+              <td>Manually entered schedules mapped onto real MC8 trains & stations</td>
+              <td><span class="tag tag-sim">SIMULATED SCHEDULE</span></td>
+              <td>Demonstrates pre-booking comparison because Create Track Map API lacks timetables</td>
+            </tr>
+            <tr>
+              <td><strong>DB Long-Distance Statistics</strong></td>
+              <td><a href="https://ibir.deutschebahn.com/2025/en/punctuality/" target="_blank" style="color:var(--accent);">DB Integrated Report 2025 (Punctuality)</a></td>
+              <td><span class="tag tag-future">REAL-WORLD CONTEXT</span></td>
+              <td>Business justification & 6-minute punctuality benchmark (NOT predicted by Minecraft data)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Manual Timetable Modal -->
+  <div id="timetableModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2 data-i18n="timetableModalTitle">手動時刻表管理</h2>
+        <button id="btnCloseTimetable" class="btn" data-i18n="close">關閉</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 110px auto; gap:8px; margin-bottom:12px;">
+        <input type="text" id="ttTrainInput" placeholder="Train (e.g. EXPTL02-01)" />
+        <input type="text" id="ttStationInput" placeholder="Station name" />
+        <input type="time" id="ttTimeInput" value="08:30" />
+        <button id="btnAddTimetable" class="btn btn-primary" data-i18n="addEntry">新增班次</button>
+      </div>
+      <div id="timetableList"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
